@@ -93,11 +93,8 @@ def corr(f):
 
         def residual(params):
             prm=params.valuesdict()
-            A=Aflat(prm['mu'],prm['t'],zme)
-            A0=Aflat(prm['mu'],prm['t'],0)
-            res=(yzme/A-A0*yzle)*np.sin(np.radians(zme))**2
-            tail=res[-100:]
-            return tail/tail.mean()-1
+            res=(yzme/Aflat(prm['mu'],prm['t'],zme)-yzle*Aflat(prm['mu'],prm['t'],0))[:int(5/np.diff(zle)[0])]
+            return res/res.mean()-1
         results=lm.minimize(residual,params)
         prm=results.params.valuesdict()
 
@@ -114,11 +111,8 @@ def corr(f):
 
         def residual(params):
             prm=params.valuesdict()
-            A=Acap(prm['mu'],prm['t']/2,zme)
-            A0=Acap(prm['mu'],prm['t']/2,0)
-            res=(yzme/A-A0*yzle)*np.sin(np.radians(zme))**2
-            tail=res[-100:]
-            return tail/tail.mean()-1
+            res=(yzme/Aflat(prm['mu'],prm['t'],zme)-yzle*Aflat(prm['mu'],prm['t'],0))[:int(5/np.diff(zle)[0])]
+            return res/res.mean()-1
         results=lm.minimize(residual,params)
         prm=results.params.valuesdict()
 
