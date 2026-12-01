@@ -1,5 +1,5 @@
 """
-Created 27. November 2026 by Daniel Van Opdenbosch, Technical University of Munich
+Created 01. Dezember 2026 by Daniel Van Opdenbosch, Technical University of Munich
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed without any warranty or implied warranty of merchantability or fitness for a particular purpose. See the GNU general public license for more details: <http://www.gnu.org/licenses/>
 """
@@ -37,6 +37,8 @@ abscorr=input('Korrektur fuer Absorption [True / False]? ')
 if abscorr=='' or 'rue' in abscorr:
     abscorr=True
     geom=input('Geometrie [Reflektion / Transmission / Kapillare]: ')
+    if geom=='':
+        geom='efl'
     d=eval(input('Probendicke / m: '))
 else:
     abscorr=eval(abscorr)
@@ -62,62 +64,44 @@ def corr(f):
     peaks,properties=signal.find_peaks(yh,prominence=100,width=(int(0.5/step),int(1/step)))
     argscut=[np.arange(p-2*int(properties['widths'][i]),p+2*int(properties['widths'][i])) for i,p in enumerate(peaks)]
 
-    if len(peaks)>1:
+    params=lm.Parameters()
+    params.add('mu',1,min=0,max=1000,vary=abscorr)
+    params.add('t',d,vary=False)
+    prm=params.valuesdict()
+
+    if 'efl' in geom and len(peaks)>1:
         relints=[np.trapz(yobs[a]-min(yobs[a]),x=tt_deg[a])/np.trapz(yh[a]-min(yh[a]),x=tt_deg[a]) for a in argscut]
         argscut=np.concatenate(argscut)
 
-        params=lm.Parameters()
-        params.add('mu',0,vary=abscorr)
-        params.add('t',d,vary=False)
         def residual(params):
             prm=params.valuesdict()
             return np.quantile(relints-(1-Aref(prm['mu'],prm['t'],tt_deg[peaks])),0)
+
         results=lm.minimize(residual,params)
         prm=results.params.valuesdict()
-
-        # ~ plt.close('all')
-        # ~ plt.plot(tt_deg[peaks],relints)
-        # ~ plt.plot(tt_deg,1-Aref(prm['mu'],prm['t'],tt_deg))
-        # ~ plt.show()
 
         Cyh=1-Aref(prm['mu'],prm['t'],180)
         yobs/=Aref(prm['mu'],prm['t'],tt_deg)
-    elif 'rans' in geom:
+
+    elif 'rans' in geom or 'apil' in geom:
         argscut=[]
         zle,yzle=np.genfromtxt((l.replace('*','#') for l in open(Mleer)),unpack=True,usecols=(0,1))
         zme,yzme=np.genfromtxt((l.replace('*','#') for l in open(f)),unpack=True,usecols=(0,1))
 
-        params=lm.Parameters()
-        params.add('mu',0,vary=abscorr)
-        params.add('t',d,vary=False)
+        A,t=(Aflat,prm['t']) if 'rans' in geom else (Acap,prm['t']/2)
 
         def residual(params):
-            prm=params.valuesdict()
-            res=(yzme/Aflat(prm['mu'],prm['t'],zme)-yzle*Aflat(prm['mu'],prm['t'],0))[:int(5/np.diff(zle)[0])]
+            mu=params['mu'].value
+            print(mu)
+            res=(yzme/A(mu,t,zme)-yzle*A(mu,t,0))[:int(5/np.diff(zle)[0])]
             return res/res.mean()-1
+
         results=lm.minimize(residual,params)
         prm=results.params.valuesdict()
 
-        Cyh=Aflat(prm['mu'],prm['t'],0)
-        yobs/=Aflat(prm['mu'],prm['t'],tt_deg)
-    elif 'apil' in geom:
-        argscut=[]
-        zle,yzle=np.genfromtxt((l.replace('*','#') for l in open(Mleer)),unpack=True,usecols=(0,1))
-        zme,yzme=np.genfromtxt((l.replace('*','#') for l in open(f)),unpack=True,usecols=(0,1))
+        Cyh=A(prm['mu'],t,0)
+        yobs/=A(prm['mu'],t,tt_deg)
 
-        params=lm.Parameters()
-        params.add('mu',0,vary=abscorr)
-        params.add('t',d,vary=False)
-
-        def residual(params):
-            prm=params.valuesdict()
-            res=(yzme/Aflat(prm['mu'],prm['t'],zme)-yzle*Aflat(prm['mu'],prm['t'],0))[:int(5/np.diff(zle)[0])]
-            return res/res.mean()-1
-        results=lm.minimize(residual,params)
-        prm=results.params.valuesdict()
-
-        Cyh=Acap(prm['mu'],prm['t']/2,0)
-        yobs/=Acap(prm['mu'],prm['t']/2,tt_deg)                                 #abs
     else:
         argscut=[]
         Cyh=(min(yobs[:10])-max(yobs[-10:]))/(min(yh[:10])-max(yh[-10:]))
@@ -133,7 +117,7 @@ def corr(f):
     plt.plot(tt_deg,Cyh*yh)
     plt.plot(tt_deg[peaks],Cyh*yh[peaks],'+')
     plt.plot(tt_deg_c,yobs_c)
-    if len(peaks)>1:
+    if len(peaks)>1 or 'rans' in geom or 'apil' in geom:
         plt.figtext(0.15,0.15,'scale=%.3f'%Cyh+'\n mu=%.2f'%prm['mu']+'/m')
         print(fn,prm['mu'],file=open('mu.log','a'))
     else:
@@ -148,4 +132,4 @@ def corr(f):
 
     np.savetxt(fn+'_abs_bgs.xy',np.transpose([tt_deg_c,abs(yobs_c)]),fmt='%.6f')
 
-ray.get([corr.remote(f) for ext in ('*.xy','*.ras') for f in glob.glob(ext) if 'bgs' not in f.lower()])
+ray.get([corr.remote(f) for ext in ('*.xy','*.ras') for f in glob.glob(ext) if 'bg' not in f.lower()])
